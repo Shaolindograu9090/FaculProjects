@@ -1,0 +1,533 @@
+#include <iostream>
+#include <vector>
+#include <memory>
+#include <string>
+#include <optional>
+#include <cstdint>
+#include <stdexcept>
+#include <algorithm>
+#include <iomanip>
+#include <tuple>
+#include <utility>
+
+using namespace std;
+
+class Organograma {
+private:
+
+    struct No {
+        uint64_t id;
+        string nome;
+        string cargo;
+        vector<unique_ptr<No>> filhos;
+
+        No(uint64_t identificador, string nomePessoa, string cargoPessoa)
+            : id(identificador),
+              nome(move(nomePessoa)),
+              cargo(move(cargoPessoa)) {}
+    };
+
+    struct Estatisticas {
+        size_t total = 0;
+        size_t altura = 0;
+        size_t maxSubordinados = 0;
+    };
+
+    unique_ptr<No> raiz;
+
+    static bool textoValido(const string& texto) {
+        return texto.find_first_not_of(" \t\n\r") != string::npos;
+    }
+
+    static No* localizar(No* atual, uint64_t id) {
+        if (!atual) return nullptr;
+
+        if (atual->id == id)
+            return atual;
+
+        for (auto& filho : atual->filhos) {
+            if (No* encontrado = localizar(filho.get(), id))
+                return encontrado;
+        }
+
+        return nullptr;
+    }
+
+    static const No* localizar(const No* atual, uint64_t id) {
+        if (!atual) return nullptr;
+
+        if (atual->id == id)
+            return atual;
+
+        for (const auto& filho : atual->filhos) {
+            if (const No* encontrado = localizar(filho.get(), id))
+                return encontrado;
+        }
+
+        return nullptr;
+    }
+
+    static void buscarNome(
+        const No* atual,
+        const string& nome,
+        vector<tuple<uint64_t, string, string>>& resultados
+    ) {
+        if (!atual) return;
+
+        if (atual->nome == nome) {
+            resultados.emplace_back(
+                atual->id,
+                atual->nome,
+                atual->cargo
+            );
+        }
+
+        for (const auto& filho : atual->filhos)
+            buscarNome(filho.get(), nome, resultados);
+    }
+
+    static bool removerRecursivamente(No* atual, uint64_t id) {
+        if (!atual) return false;
+
+        auto& filhos = atual->filhos;
+
+        auto it = find_if(
+            filhos.begin(),
+            filhos.end(),
+            [id](const unique_ptr<No>& filho) {
+                return filho->id == id;
+            }
+        );
+
+        if (it != filhos.end()) {
+            filhos.erase(it);
+            return true;
+        }
+
+        for (auto& filho : filhos) {
+            if (removerRecursivamente(filho.get(), id))
+                return true;
+        }
+
+        return false;
+    }
+
+    static void imprimirRecursivamente(
+        const No* atual,
+        const string& prefixo,
+        bool ultimo
+    ) {
+        cout << prefixo
+             << (ultimo ? "\\-- " : "|-- ")
+             << atual->nome
+             << " [" << atual->cargo << "]"
+             << " (ID: " << atual->id << ")"
+             << '\n';
+
+        string novoPrefixo =
+            prefixo + (ultimo ? "    " : "|   ");
+
+        for (size_t i = 0; i < atual->filhos.size(); ++i) {
+            imprimirRecursivamente(
+                atual->filhos[i].get(),
+                novoPrefixo,
+                i == atual->filhos.size() - 1
+            );
+        }
+    }
+
+    static Estatisticas calcularEstatisticas(const No* atual) {
+        if (!atual) return {};
+
+        Estatisticas resultado;
+
+        resultado.total = 1;
+        resultado.altura = 1;
+        resultado.maxSubordinados = atual->filhos.size();
+
+        for (const auto& filho : atual->filhos) {
+            Estatisticas parcial =
+                calcularEstatisticas(filho.get());
+
+            resultado.total += parcial.total;
+
+            resultado.altura = max(
+                resultado.altura,
+                parcial.altura + 1
+            );
+
+            resultado.maxSubordinados = max(
+                resultado.maxSubordinados,
+                parcial.maxSubordinados
+            );
+        }
+
+        return resultado;
+    }
+
+public:
+
+    Organograma(
+        uint64_t id,
+        const string& nome,
+        const string& cargo
+    ) {
+        if (!id || !textoValido(nome) || !textoValido(cargo))
+            throw invalid_argument("Dados invalidos para a raiz.");
+
+        raiz = make_unique<No>(id, nome, cargo);
+    }
+
+    bool adicionarIntegrante(
+        uint64_t id,
+        const string& nome,
+        const string& cargo,
+        uint64_t idSuperior
+    ) {
+        if (!id || !textoValido(nome) || !textoValido(cargo))
+            return false;
+
+        if (localizar(raiz.get(), id))
+            return false;
+
+        No* superior = localizar(raiz.get(), idSuperior);
+
+        if (!superior)
+            return false;
+
+        auto novo = make_unique<No>(id, nome, cargo);
+
+        superior->filhos.push_back(move(novo));
+
+        return true;
+    }
+
+    bool removerIntegrante(uint64_t id) {
+        if (!raiz || raiz->id == id)
+            return false;
+
+        return removerRecursivamente(raiz.get(), id);
+    }
+
+    bool alterarNome(uint64_t id, const string& novoNome) {
+        if (!textoValido(novoNome))
+            return false;
+
+        No* integrante = localizar(raiz.get(), id);
+
+        if (!integrante)
+            return false;
+
+        integrante->nome = novoNome;
+
+        return true;
+    }
+
+    bool alterarCargo(uint64_t id, const string& novoCargo) {
+        if (!textoValido(novoCargo))
+            return false;
+
+        No* integrante = localizar(raiz.get(), id);
+
+        if (!integrante)
+            return false;
+
+        integrante->cargo = novoCargo;
+
+        return true;
+    }
+
+    optional<tuple<uint64_t, string, string>>
+    buscarPorId(uint64_t id) const {
+        const No* integrante = localizar(raiz.get(), id);
+
+        if (!integrante)
+            return nullopt;
+
+        return make_tuple(
+            integrante->id,
+            integrante->nome,
+            integrante->cargo
+        );
+    }
+
+    vector<tuple<uint64_t, string, string>>
+    buscarPorNome(const string& nome) const {
+        vector<tuple<uint64_t, string, string>> resultados;
+
+        if (textoValido(nome))
+            buscarNome(raiz.get(), nome, resultados);
+
+        return resultados;
+    }
+
+    void mostrarOrganograma() const {
+        if (!raiz) {
+            cout << "Organograma vazio.\n";
+            return;
+        }
+
+        cout << "\n========== ESTRUTURA ORGANIZACIONAL ==========\n";
+
+        cout << raiz->nome
+             << " [" << raiz->cargo << "]"
+             << " (ID: " << raiz->id << ")\n";
+
+        for (size_t i = 0; i < raiz->filhos.size(); ++i) {
+            imprimirRecursivamente(
+                raiz->filhos[i].get(),
+                "",
+                i == raiz->filhos.size() - 1
+            );
+        }
+
+        cout << "==============================================\n";
+    }
+
+    void mostrarEstatisticas() const {
+        Estatisticas dados = calcularEstatisticas(raiz.get());
+
+        cout << "\n========== ESTATISTICAS ==========\n";
+        cout << "Total de integrantes: "
+             << dados.total << '\n';
+
+        cout << "Altura da hierarquia: "
+             << dados.altura << " niveis\n";
+
+        cout << "Maior numero de subordinados diretos: "
+             << dados.maxSubordinados << '\n';
+
+        cout << "==================================\n";
+    }
+
+    bool existe(uint64_t id) const {
+        return localizar(raiz.get(), id) != nullptr;
+    }
+};
+
+
+// ================= INTERFACE =================
+
+string lerTexto(const string& mensagem) {
+    string valor;
+
+    cout << mensagem;
+    getline(cin, valor);
+
+    return valor;
+}
+
+uint64_t lerId(const string& mensagem) {
+    while (true) {
+        string entrada = lerTexto(mensagem);
+
+        try {
+            size_t posicao = 0;
+
+            unsigned long long valor =
+                stoull(entrada, &posicao);
+
+            if (posicao == entrada.size() && valor > 0)
+                return static_cast<uint64_t>(valor);
+
+        } catch (const exception&) {
+        }
+
+        cout << "Identificador invalido. Tente novamente.\n";
+    }
+}
+
+void mostrarCadastro(const Organograma& empresa, uint64_t id) {
+    auto resultado = empresa.buscarPorId(id);
+
+    if (!resultado) {
+        cout << "Integrante nao encontrado.\n";
+        return;
+    }
+
+    auto [identificador, nome, cargo] = *resultado;
+
+    cout << "\nIntegrante encontrado:\n";
+    cout << "ID: " << identificador << '\n';
+    cout << "Nome: " << nome << '\n';
+    cout << "Cargo: " << cargo << '\n';
+}
+
+void executarMenu(Organograma& empresa) {
+    int opcao;
+
+    do {
+        cout << "\n";
+        cout << "========== GERENCIAMENTO EMPRESARIAL ==========\n";
+        cout << "1. Adicionar integrante\n";
+        cout << "2. Remover integrante e subordinados\n";
+        cout << "3. Pesquisar por ID\n";
+        cout << "4. Pesquisar por nome\n";
+        cout << "5. Alterar nome\n";
+        cout << "6. Alterar cargo\n";
+        cout << "7. Mostrar organograma\n";
+        cout << "8. Mostrar estatisticas\n";
+        cout << "0. Encerrar sistema\n";
+        cout << "================================================\n";
+
+        string entrada = lerTexto("Escolha uma opcao: ");
+
+        try {
+            size_t posicao = 0;
+            opcao = stoi(entrada, &posicao);
+
+            if (posicao != entrada.size())
+                opcao = -1;
+
+        } catch (const exception&) {
+            opcao = -1;
+        }
+
+        switch (opcao) {
+
+            case 1: {
+                uint64_t id = lerId("ID do integrante: ");
+
+                string nome = lerTexto("Nome: ");
+                string cargo = lerTexto("Cargo: ");
+
+                uint64_t superior =
+                    lerId("ID do superior: ");
+
+                if (empresa.adicionarIntegrante(
+                    id, nome, cargo, superior
+                )) {
+                    cout << "Integrante cadastrado com sucesso!\n";
+                } else {
+                    cout << "Falha: dados invalidos, ID duplicado "
+                         << "ou superior inexistente.\n";
+                }
+
+                break;
+            }
+
+            case 2: {
+                uint64_t id =
+                    lerId("ID do integrante a remover: ");
+
+                if (empresa.removerIntegrante(id))
+                    cout << "Integrante e sua equipe removidos.\n";
+                else
+                    cout << "Remocao nao realizada.\n";
+
+                break;
+            }
+
+            case 3: {
+                uint64_t id = lerId("Informe o ID: ");
+
+                mostrarCadastro(empresa, id);
+
+                break;
+            }
+
+            case 4: {
+                string nome = lerTexto("Informe o nome: ");
+
+                auto resultados = empresa.buscarPorNome(nome);
+
+                if (resultados.empty()) {
+                    cout << "Nenhum integrante encontrado.\n";
+                } else {
+                    for (const auto& [id, nome, cargo] : resultados) {
+                        cout << "\nID: " << id
+                             << "\nNome: " << nome
+                             << "\nCargo: " << cargo << '\n';
+                    }
+                }
+
+                break;
+            }
+
+            case 5: {
+                uint64_t id = lerId("ID do integrante: ");
+
+                string nome = lerTexto("Novo nome: ");
+
+                if (empresa.alterarNome(id, nome))
+                    cout << "Nome atualizado.\n";
+                else
+                    cout << "Operacao invalida.\n";
+
+                break;
+            }
+
+            case 6: {
+                uint64_t id = lerId("ID do integrante: ");
+
+                string cargo = lerTexto("Novo cargo: ");
+
+                if (empresa.alterarCargo(id, cargo))
+                    cout << "Cargo atualizado.\n";
+                else
+                    cout << "Operacao invalida.\n";
+
+                break;
+            }
+
+            case 7:
+                empresa.mostrarOrganograma();
+                break;
+
+            case 8:
+                empresa.mostrarEstatisticas();
+                break;
+
+            case 0:
+                cout << "Encerrando o sistema...\n";
+                break;
+
+            default:
+                cout << "Opcao inexistente. Tente novamente.\n";
+        }
+
+    } while (opcao != 0);
+}
+
+
+// ================= PROGRAMA PRINCIPAL =================
+
+int main() {
+    try {
+        Organograma empresa(
+            1,
+            "Carlos Almeida",
+            "Diretor Geral"
+        );
+
+        empresa.adicionarIntegrante(
+            2, "Ana Souza", "Gerente de TI", 1
+        );
+
+        empresa.adicionarIntegrante(
+            3, "Marcos Lima", "Gerente de RH", 1
+        );
+
+        empresa.adicionarIntegrante(
+            4, "Pedro Santos", "Desenvolvedor Senior", 2
+        );
+
+        empresa.adicionarIntegrante(
+            5, "Lucas Oliveira", "Desenvolvedor Junior", 2
+        );
+
+        empresa.adicionarIntegrante(
+            6, "Julia Costa", "Analista de RH", 3
+        );
+
+        empresa.mostrarOrganograma();
+
+        executarMenu(empresa);
+
+    } catch (const exception& erro) {
+        cerr << "Erro critico: " << erro.what() << '\n';
+        return 1;
+    }
+
+    return 0;
+}
